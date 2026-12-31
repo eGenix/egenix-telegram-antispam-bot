@@ -15,11 +15,12 @@ import pprint
 import logging
 import datetime
 import enum
-from pyrogram import Client, handlers, errors
+from pyrogram import Client, handlers, errors, enums
 from pyrogram.types import Message
 import emoji
 
 from telegram_antispam_bot import challenge
+from telegram_antispam_bot.formatting import escape
 
 # Load configuration
 from telegram_antispam_bot import __version__
@@ -88,9 +89,13 @@ def full_name(member, full_info=False):
 
     """ Return the full name of the member.
 
-        If full_info is true (default is False), a markdown version is
-        returned, which includes a link to the user account, the
-        username and the ID.
+        If full_info is false (default), the name is returned as plain
+        text. This has to be escaped using escape() before using it in
+        a bot message.
+
+        If full_info is true, an HTML version is returned, which
+        includes a link to the user account, the username and the ID.
+        All user provided data is escaped in this version.
 
     """
     # Deal with None entries gracefully
@@ -106,10 +111,11 @@ def full_name(member, full_info=False):
         name = '(missing name)'
     if not full_info:
         return name
+    member_id = int(member.id)
     return (
-        f'["{name}" '
-        f'(username={member.username}, id={member.id})]'
-        f'(tg://user?id={member.id})')
+        f'<a href="tg://user?id={member_id}">'
+        f'"{escape(name)}" '
+        f'(username={escape(member.username)}, id={member_id})</a>')
 
 def message_timestamp(message):
 
@@ -185,11 +191,14 @@ class AntispamBot(Client):
         moderation_group_ids=None,
         challenges=None,
         ):
+        # Note: All bot messages are formatted using HTML. Untrusted data
+        # has to be escaped using escape() before adding it to messages.
         super().__init__(
             session_name,
             api_id=api_id,
             api_hash=api_hash,
-            bot_token=bot_token)
+            bot_token=bot_token,
+            parse_mode=enums.ParseMode.HTML)
         if management_group_id is not None:
             self.management_group_id = management_group_id
         if moderation_group_ids is not None:
@@ -240,7 +249,7 @@ class AntispamBot(Client):
             handlers.MessageHandler(self.all_messages))
 
         await self.log_admin(
-            f'Started Antispam Bot "<b>{me.username}</b>"'
+            f'Started Antispam Bot "<b>{escape(me.username)}</b>"'
             f' version {__version__}')
         if self.mute_bot_messages:
             self.log(f'Bot messages will be muted.')
@@ -252,11 +261,16 @@ class AntispamBot(Client):
                 self.log(f'Running idle checks')
             # Check new members every now and then
             if self.new_members:
-                await self.check_new_members()
+                try:
+                    await self.check_new_members()
+                except Exception as error:
+                    # Keep the bot running, but log the error
+                    self.log_exception(
+                        f'Error while checking new members: {error!r}')
 
     async def stop(self):
         me = await self.get_me()
-        await self.log_admin(f'Stopping Antispam Bot "<b>{me.username}</b>"')
+        await self.log_admin(f'Stopping Antispam Bot "<b>{escape(me.username)}</b>"')
         await super().stop()
 
     # Handlers
@@ -293,6 +307,10 @@ class AntispamBot(Client):
 
             if message.text:
                 # Process text answer from new member
+                if signup_message.challenge is None:
+                    # Challenge could not be sent; the application will
+                    # get rejected after the response timeout
+                    return
                 signup_message.timer = time.time()
                 if signup_message.challenge.check(message):
                     # Correct answer
@@ -326,8 +344,20 @@ class AntispamBot(Client):
             signup_message.reminder_sent = False
             signup_message.timer = 0
             signup_message.failed_challenges = 0
+            signup_message.challenge = None
             self.new_members[new_member.id] = signup_message
-            await self.send_challenge(signup_message)
+            try:
+                await self.send_challenge(signup_message)
+            except Exception as error:
+                # Start the timer, so that the application gets rejected
+                # after the response timeout
+                if not signup_message.member_banned:
+                    signup_message.timer = time.time()
+                await self.log_admin_error(
+                    f'Error while processing the application by user '
+                    f'{full_name(new_member, full_info=True)}: '
+                    f'<i>{escape(repr(error))}</i>. The application will '
+                    f'get rejected after the response timeout.')
 
     # Helpers
 
@@ -341,6 +371,31 @@ class AntispamBot(Client):
         await self.send_message(
             self.management_group_id,
             text)
+
+    def log_exception(self, text):
+
+        """ Log text together with the traceback of the current exception.
+        """
+        LOG.exception(text)
+
+    async def log_admin_error(self, text):
+
+        """ Log an error message with the traceback of the current
+            exception and send text to the management group.
+
+            Errors while sending the message are logged as well, but not
+            raised, since this method is used in error handlers.
+
+        """
+        self.log_exception(text)
+        if not self.management_group_id:
+            return
+        try:
+            await self.send_message(self.management_group_id, text)
+        except Exception as error:
+            self.log_exception(
+                f'Failed to send error message to management group: '
+                f'{error!r}')
 
     def log(self, text=None, object=NotGiven, level=logging.INFO):
 
@@ -382,12 +437,12 @@ class AntispamBot(Client):
         """
         new_member = message.new_member
         new_member_name = full_name(new_member, full_info=True)
-        if emoji.emoji_count(new_member_name) > MAX_EMOJIS_IN_USER_NAME:
+        if emoji.emoji_count(full_name(new_member)) > MAX_EMOJIS_IN_USER_NAME:
             # Ban member right away
             await self.log_admin(
                 f'Application by '
                 f'{new_member_name} '
-                f'to group "<b>{message.chat.title}</b>" '
+                f'to group "<b>{escape(message.chat.title)}</b>" '
                 f'rejected: too many emojis in the name'
                 )
             await self.reject_application(message,
@@ -400,7 +455,7 @@ class AntispamBot(Client):
         await self.log_admin(
             f'Processing application by '
             f'{new_member_name} '
-            f'to group "<b>{message.chat.title}</b>"'
+            f'to group "<b>{escape(message.chat.title)}</b>"'
             )
 
     async def send_reminder(self, message):
@@ -416,7 +471,7 @@ class AntispamBot(Client):
             await self.send_message(
                 chat_id,
                 f'Reminder: We are still waiting for an answer from user '
-                f'"{full_name(new_member)}".',
+                f'"{escape(full_name(new_member))}".',
                 disable_notification=self.mute_bot_messages))
         message.reminder_sent = True
 
@@ -474,8 +529,9 @@ class AntispamBot(Client):
             await self.log_admin(
                 f'Failed to delete the conversation with user '
                 f'{full_name(message.new_member, full_info=True)} '
-                f'in group "<b>{message.chat.title}</b>" '
-                f'Please remove by hand. Reason given by Telegram: <i>{reason}</i>'
+                f'in group "<b>{escape(message.chat.title)}</b>" '
+                f'Please remove by hand. Reason given by Telegram: '
+                f'<i>{escape(reason)}</i>'
                 )
 
     async def welcome_new_member(self, message):
@@ -489,10 +545,13 @@ class AntispamBot(Client):
         """
         chat_id = message.chat.id
         new_member = message.new_member
+        # Remove the member from the pending list right away, so that
+        # errors in the processing below cannot result in a timeout ban
+        self.new_members.pop(new_member.id, None)
         approval_message = await self.send_message(
             chat_id,
             f'Thank you for answering the welcome question, '
-            f'{full_name(new_member)}. '
+            f'{escape(full_name(new_member))}. '
             f'You are now a member of the chat.\n\n'
             f'<i>Please introduce yourself to the group in a line or two.</i>',
             disable_notification=self.mute_bot_messages)
@@ -504,7 +563,6 @@ class AntispamBot(Client):
             # Keep the approval message in the chat
             pass
         await self.remove_conversation(message)
-        self.new_members.pop(new_member.id)
         await self.log_admin(
             f'Accepted application by '
             f'{full_name(new_member, full_info=True)}'
@@ -525,21 +583,28 @@ class AntispamBot(Client):
         new_member = message.new_member
         if reason == Rejection.FAILED_CHALLENGE:
             text = (
-                f'User "{full_name(new_member)}" failed to answer '
+                f'User "{escape(full_name(new_member))}" failed to answer '
                 f'in time. Bye !'
             )
         elif reason == Rejection.IMMMEDIATE_BAN:
             text = (
-                f'User "{full_name(new_member)}" does not meet our '
+                f'User "{escape(full_name(new_member))}" does not meet our '
                 f'group standards. Bye !'
             )
         else:
-            raise ValueError('Unknown rejection reason: {reason!r}')
-        message.conversation.append(
-            await self.send_message(
-                chat_id,
-                text,
-                disable_notification=self.mute_bot_messages))
+            raise ValueError(f'Unknown rejection reason: {reason!r}')
+        try:
+            message.conversation.append(
+                await self.send_message(
+                    chat_id,
+                    text,
+                    disable_notification=self.mute_bot_messages))
+        except Exception as error:
+            # Still ban the member, even if the notice cannot be sent
+            await self.log_admin_error(
+                f'Failed to send the rejection notice for user '
+                f'{full_name(new_member, full_info=True)}: '
+                f'<i>{escape(repr(error))}</i>')
         ban_until = (
             datetime.datetime.now() +
             datetime.timedelta(seconds=self.ban_time))
@@ -547,13 +612,13 @@ class AntispamBot(Client):
             await self.ban_chat_member(
                 chat_id, new_member.id, until_date=ban_until))
         message.member_banned = True
-        self.new_members.pop(new_member.id)
+        self.new_members.pop(new_member.id, None)
         await self.log_admin(
             f'Banned '
             f'"{full_name(new_member, full_info=True)}" '
-            f'from group "<b>{message.chat.title}</b>" '
+            f'from group "<b>{escape(message.chat.title)}</b>" '
             f'for {self.ban_time} seconds (until {ban_until}, '
-            f'reason: {reason!r})'
+            f'reason: {escape(repr(reason))})'
             )
         await asyncio.sleep(self.reject_notice_time)
         await self.remove_conversation(message)
@@ -578,11 +643,30 @@ class AntispamBot(Client):
             if (waiting_time > self.response_timeout or
                 message.failed_challenges >= self.max_failed_challenges):
                 # Ban member for a while
-                await self.reject_application(message)
+                try:
+                    await self.reject_application(message)
+                except Exception as error:
+                    # Don't retry: remove the member from the pending
+                    # list and ask the admins to check
+                    self.new_members.pop(id, None)
+                    await self.log_admin_error(
+                        f'Failed to reject the application by user '
+                        f'{full_name(message.new_member, full_info=True)} '
+                        f'in group "<b>{escape(message.chat.title)}</b>": '
+                        f'<i>{escape(repr(error))}</i>. '
+                        f'Please check the user by hand.')
             elif (not message.reminder_sent and
                   waiting_time > self.reminder_time):
                 # Send a reminder message
-                await self.send_reminder(message)
+                message.reminder_sent = True
+                try:
+                    await self.send_reminder(message)
+                except Exception as error:
+                    # Not critical: the timeout will still be enforced
+                    await self.log_admin_error(
+                        f'Failed to send a reminder to user '
+                        f'{full_name(message.new_member, full_info=True)}: '
+                        f'<i>{escape(repr(error))}</i>')
             else:
                 if _debug:
                     self.log(

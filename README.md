@@ -245,6 +245,24 @@ package.
 
 ## Changelog
 
+- Unreleased:
+  - Security fix: user display names, chat titles and error messages are
+    now HTML escaped before being used in bot messages. Previously, names
+    containing Markdown or HTML markup (e.g. `<emoji>` tags or links) could
+    make the bot fail to ban users, crash the bot or inject links into bot
+    messages, including those sent to the management group. Bot messages
+    now always use HTML formatting.
+    Many thanks to [kta1kri](https://github.com/kta1kri) for reporting
+    this issue.
+  - Made the bot more robust: errors while processing a new member are
+    now logged and reported to the management group, instead of stopping
+    the bot. Members whose challenge could not be sent get rejected after
+    the response timeout. Members who answered correctly no longer risk a
+    timeout ban if sending the approval message fails.
+  - Fixed the display of names containing HTML entities (e.g. `&lt;`),
+    which Pyrogram unescapes twice.
+  - Fixed the error message for unknown rejection reasons.
+  - Added tests (in `test/`).
 - 0:7.1:
   - Added missing dependency on emoji package to setup
 - 0.7.0:
