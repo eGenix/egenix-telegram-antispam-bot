@@ -14,6 +14,7 @@ from telegram_antispam_bot.config import (
         CHALLENGE_LENGTH,
         DEBUG,
 )
+from telegram_antispam_bot.formatting import escape
 
 ### Globals
 
@@ -65,13 +66,17 @@ class Challenge:
 
             Returns (challenge, answer).
 
+            The challenge text is sent as HTML. Any untrusted data used
+            in the challenge text has to be escaped using formatting.escape().
+
         """
         answer = ''.join(
             random.choices(
                 self.challenge_chars,
                 k=self.challenge_length)).upper()
         return (
-            f'`{answer}`', # we format this verbatim to make it easier to spot
+            # we format this verbatim to make it easier to spot
+            f'<code>{answer}</code>',
             f'(?i)^{answer}$' # case is not important for the answer
         )
 
@@ -90,7 +95,8 @@ class Challenge:
         message.conversation.append(
             await self.client.send_message(
                 message.chat.id,
-                f'Welcome to the chat, {message.new_member.first_name} ! '
+                f'Welcome to the chat, '
+                f'{escape(message.new_member.first_name)} ! '
                 f'Please enter {challenge} into this chat '
                 f'to get approved as a member '
                 f'(within the next few seconds).',
@@ -129,7 +135,8 @@ class UppercaseChallenge(Challenge):
         random.shuffle(challenge)
         answer = [x for x in challenge if x.isupper()]
         return (
-            f'all uppercase characters found in `{"".join(challenge)}`',
+            f'all uppercase characters found in '
+            f'<code>{"".join(challenge)}</code>',
             f'(?i)^{"".join(answer)}$'
         )
 
@@ -144,7 +151,8 @@ class ReverseStringChallenge(Challenge):
             k=self.challenge_length)
         answer = reversed(challenge)
         return (
-            f'the reversed version of the string `{"".join(challenge)}`',
+            f'the reversed version of the string '
+            f'<code>{"".join(challenge)}</code>',
             f'(?i)^{"".join(answer)}$'
         )
 
@@ -158,7 +166,7 @@ class MathAddChallenge(Challenge):
         b = random.randint(1, 100)
         c = random.randint(1, 10)
         return (
-            f'the result of `{a} + {c} * {b}`',
+            f'the result of <code>{a} + {c} * {b}</code>',
             f'^{str(a + c * b)}$'
         )
 
@@ -172,7 +180,7 @@ class MathMultiplyChallenge(Challenge):
         b = random.randint(1, 100)
         c = random.randint(1, 10)
         return (
-            f'the result of `{a} * {b} + {c}`',
+            f'the result of <code>{a} * {b} + {c}</code>',
             f'^{str(a * b + c)}$'
         )
 
@@ -185,7 +193,7 @@ class ListItemChallenge(Challenge):
         l = random.sample(range(10), k=6)
         i = random.randint(0, 5)
         return (
-            f'the result of the Python expression `{l!r}[{i}]`',
+            f'the result of the Python expression <code>{l!r}[{i}]</code>',
             f'^{str(l[i])}$'
         )
 
@@ -204,6 +212,7 @@ class DictItemChallenge(Challenge):
             d[key] = value
         i = random.choice(list(d.keys()))
         return (
-            f'the result of the Python expression `{d!r}[{i!r}]`',
+            f'the result of the Python expression '
+            f'<code>{escape(repr(d))}[{escape(repr(i))}]</code>',
             f'^{str(d[i])}$'
         )
