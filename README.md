@@ -245,7 +245,7 @@ package.
 
 ## Changelog
 
-- Unreleased:
+- 0.7.2:
   - Security fix: user display names, chat titles and error messages are
     now HTML escaped before being used in bot messages. Previously, names
     containing Markdown or HTML markup (e.g. `<emoji>` tags or links) could
@@ -263,7 +263,8 @@ package.
     which Pyrogram unescapes twice.
   - Fixed the error message for unknown rejection reasons.
   - Added tests (in `test/`).
-- 0:7.1:
+  - Updated copyright year
+- 0.7.1:
   - Added missing dependency on emoji package to setup
 - 0.7.0:
   - Added user name check for number of emojis, since these are being

@@ -7,7 +7,7 @@
     name with "TG_" prefix, e.g. export TG_SESSION_NAME="mybot".
 
     Written by Marc-Andre Lemburg.
-    Copyright (c) 2022-2025, eGenix.com Software GmbH; mailto:info@egenix.com
+    Copyright (c) 2022-2026, eGenix.com Software GmbH; mailto:info@egenix.com
     License: MIT
  """
 import telegram_antispam_bot.config_helpers as _tools

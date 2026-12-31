@@ -5,7 +5,7 @@
     Package configuration file.
 
     Written by Marc-Andre Lemburg.
-    Copyright (c) 2022-2025, eGenix.com Software GmbH; mailto:info@egenix.com
+    Copyright (c) 2022-2026, eGenix.com Software GmbH; mailto:info@egenix.com
     License: MIT
 """
 from setuptools import setup
